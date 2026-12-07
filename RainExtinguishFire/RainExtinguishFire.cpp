@@ -1,35 +1,26 @@
 #include "plugin.h"
-#include "CGeneral.h"
-#include "CCamera.h"
-#include "CZone.h"
 #include "CCullZones.h"
-#include "CMessages.h"
 #include "CFireManager.h"
 #include "CWeather.h"
-#include "CTimer.h"
 #include "CGame.h"
 
 using namespace plugin;
 
-CCullZone *CCullZones__aAttributeZones = nullptr;
-int& CCullZones::NumAttributeZones = *(int*)0xC87AC8;
-unsigned int maxFires = 0;
+// Cull zone array may be relocated by other mods, so read its address from the game code.
+static CCullZone* gAttributeZones = nullptr;
+static unsigned int maxFires = 0;
 
-eZoneAttributes CCullZones__FindAttributesForCoors3D(float x, float y, float z)
+static bool IsInNoRainZone(const CVector& pos)
 {
-    if (CCullZones::NumAttributeZones <= 0)
-        return eZoneAttributes::NONE;
+    if (!gAttributeZones || CCullZones::NumAttributeZones <= 0)
+        return false;
 
-    int out = eZoneAttributes::NONE;
     for (int i = 0; i < CCullZones::NumAttributeZones; ++i)
     {
-        if (CCullZones__aAttributeZones[i].IsPointWithin({ x, y, z }))
-        {
-            out |= CCullZones__aAttributeZones[i].flags;
-        }
+        if ((gAttributeZones[i].flags & ATTRZONE_NORAIN) && gAttributeZones[i].zoneDef.IsPointWithin(pos))
+            return true;
     }
-
-    return static_cast<eZoneAttributes>(out);
+    return false;
 }
 
 class RainExtinguishFire
@@ -40,32 +31,32 @@ public:
         Events::processScriptsEvent += []
         {
             if (maxFires == 0) {
-                CCullZones__aAttributeZones = injector::ReadMemory<CCullZone*>(0x72DAF9 + 1, true);
+                gAttributeZones = injector::ReadMemory<CCullZone*>(0x72DAF9 + 1, true);
                 maxFires = injector::ReadMemory<uint32_t>(0x538BF4 + 4, true) * 10;
+                return;
             }
-            else
-            {
-                float rainIntensity = CWeather::Rain - 0.3f;
-                if (rainIntensity > 0.1f && CGame::currArea == 0)
-                {
-                    rainIntensity *= 0.75f;
 
-                    for (int i = 0; i < maxFires; ++i)
+            float rainIntensity = CWeather::Rain - 0.3f;
+            if (rainIntensity > 0.1f && CGame::currArea == 0)
+            {
+                rainIntensity *= 0.75f;
+
+                for (unsigned int i = 0; i < maxFires; ++i)
+                {
+                    CFire& fire = gFireManager.m_aFires[i];
+
+                    // Skip empty fires and fires created by mission scripts (e.g. the weed burning mission)
+                    if (fire.m_fStrength > 0.0f && !fire.m_nFlags.bCreatedByScript)
                     {
-                        if (gFireManager.m_aFires[i].m_fStrength > 0.0f && !gFireManager.m_aFires[i].m_nFlags.bCreatedByScript) // skip mission/script fires (e.g. weed burning mission)
+                        CVector firePos = fire.m_vecPosition;
+                        if (!IsInNoRainZone(firePos))
                         {
-                            CVector firePos = gFireManager.m_aFires[i].m_vecPosition;
-                            eZoneAttributes zoneAttr = CCullZones__FindAttributesForCoors3D(firePos.x, firePos.y, firePos.z);
-                            if ((zoneAttr & eZoneAttributes::CAM_NO_RAIN) == 0)
-                            {
-                                // use default game call to extinguish point with water; safer
-                                gFireManager.ExtinguishPointWithWater(gFireManager.m_aFires[i].m_vecPosition, 0.5f, rainIntensity);
-                            }
+                            // use default game call to extinguish point with water; safer
+                            gFireManager.ExtinguishPointWithWater(firePos, 0.5f, rainIntensity);
                         }
                     }
                 }
             }
         };
-        
     }
 } rainExtinguishFire;

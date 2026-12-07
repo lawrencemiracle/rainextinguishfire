@@ -4,6 +4,5 @@
     <ClCompile Include="RainExtinguishFire.cpp" />
   </ItemGroup>
   <ItemGroup>
-    <ClInclude Include="CCullZones.h" />
   </ItemGroup>
 </Project>
